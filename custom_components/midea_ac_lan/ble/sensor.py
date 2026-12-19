@@ -16,6 +16,7 @@ SENSORS = {
     "stage": ("洗涤阶段代码", None),
     "temperature": ("温度", "°C"),
     "remaining": ("剩余时间", "min"),
+    "appointment_remaining": ("预约剩余时间", "min"),
     "error": ("故障代码", None),
     "storage_remaining": ("鲜存剩余时间", "h"),
     "salt_level": ("软水盐档位", None),

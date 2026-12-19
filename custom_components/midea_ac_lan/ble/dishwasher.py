@@ -52,6 +52,7 @@ def parse_status(frame: bytes) -> Any:
         "error": b[10],
         "temperature": b[11],
         "remaining": b[6] + 256 * b[32],
+        "appointment_remaining": (b[7] * 60 + b[8]) if b[1] == 2 else 0,
         "door": bool(b[5] & 1),
         "low_rinse": bool(b[5] & 2),
         "low_salt": bool(b[5] & 4),

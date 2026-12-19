@@ -103,8 +103,18 @@ def test_appliance_status_formats_and_idle_guards() -> None:
 
     dish = report(DISH.kind, bytes(39))
     assert parse(DISH, dish)["status"] == 0
+    assert parse(DISH, dish)["appointment_remaining"] == 0
     assert idle(DISH, parse(DISH, dish))
     assert not idle(DISH, {"status": 3, "operator": True})
+    dish_order = bytes.fromhex(
+        "aa48e1a9000000000003000202090229d7010600001600030000004800010601000003"
+        "000000010000000000f00300a400010000000000000000000000000000020000000001"
+        "1ea04f",
+    )
+    order_state = parse(DISH, dish_order)
+    assert order_state["status"] == 2
+    assert order_state["remaining"] == 215
+    assert order_state["appointment_remaining"] == 66
     with pytest.raises(ValueError):
         dishwasher.parse_status(dish[:-1])
     with pytest.raises(ValueError):
