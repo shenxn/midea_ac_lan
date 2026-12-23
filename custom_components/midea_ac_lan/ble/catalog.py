@@ -19,6 +19,14 @@ CATALOG: dict[str, dict[str, Any]] = {
             "name": "单次零冷水",
             "commands": {"off": "1412", "on": "141201"},
         },
+        "continuous_cold_water": {
+            "platform": "switch",
+            "name": "持续零冷水",
+            "commands": {
+                "off": "060100000000000000",
+                "on": "0601ff2b0000173b7f",
+            },
+        },
         "cold_water_dot": {
             "platform": "switch",
             "name": "点动零冷水",
@@ -76,98 +84,96 @@ CATALOG: dict[str, dict[str, Any]] = {
             "name": "电源",
             "commands": {"off": "110101ff01", "on": "110101ff0202"},
         },
-        "wisdom_wind": {
-            "platform": "switch",
-            "name": "智能风",
-            "commands": {"off": "110101ff0d02ffff", "on": "110101ff0d01ffff"},
+        "gear": {
+            "platform": "select",
+            "name": "风机档位设置",
+            "commands": {
+                "关": "110101ff0100",
+                "低速": "110101ff0201",
+                "高速": "110101ff0202",
+                "爆炒": "110101ff0203",
+            },
         },
         "air_curtain_switch": {
             "platform": "switch",
-            "name": "气帘",
+            "name": "风幕开关",
             "commands": {"off": "1101021700", "on": "1101021701"},
+        },
+        "smoke_detector": {
+            "platform": "switch",
+            "name": "烟感模式",
+            "commands": {"off": "1101020400ff", "on": "1101020401ff"},
+        },
+        "smoke_detector_value": {
+            "platform": "select",
+            "name": "烟感灵敏度",
+            "commands": {
+                "关闭": "1101020400ff",
+                **{f"{v}档": f"1101020401{v:02x}" for v in range(1, 8)},
+            },
+        },
+        "temp_sense_switch": {
+            "platform": "switch",
+            "name": "温感开关机",
+            "commands": {"off": "1101021800", "on": "1101021801"},
+        },
+        "intelligent_anti_dry_burning": {
+            "platform": "switch",
+            "name": "智能防干烧",
+            "commands": {
+                "off": "11010213ffffffffff00ffffffffffff",
+                "on": "11010213ffffffffff01ffffffffffff",
+            },
+        },
+        "intelligent_anti_dry_burning_sensitivity": {
+            "platform": "select",
+            "name": "防干烧灵敏度",
+            "commands": {
+                "低": "11010213ffffffffffffffffffffff00",
+                "中": "11010213ffffffffffffffffffffff17",
+                "高": "11010213ffffffffffffffffffffff2c",
+            },
+        },
+        "boost_volume": {
+            "platform": "number",
+            "name": "爆炒风量",
+            "min": 19,
+            "max": 30,
+            "step": 1,
+            "unit": "m³/min",
+            "commands": {
+                str(v): f"11010213ffffffffffffff{v:02x}ffffffff"
+                for v in range(19, 31)
+            },
+        },
+        "power_off_delay_timevalue": {
+            "platform": "number",
+            "name": "延时关机时长",
+            "min": 0,
+            "max": 10,
+            "step": 1,
+            "unit": "min",
+            "commands": {
+                "0": "1101020100ffff",
+                **{str(v): f"1101020101{v:02x}ff" for v in range(1, 11)},
+            },
+        },
+        "steaming": {
+            "platform": "switch",
+            "name": "蒸汽洗",
+            "commands": {"off": "110101ff0403", "on": "110101ff0401"},
         },
         "linkage": {
             "platform": "switch",
             "name": "烟灶联动",
             "commands": {"off": "1101020800", "on": "1101020801"},
         },
-        "ai_butler": {
-            "platform": "switch",
-            "name": "智能管家",
-            "commands": {
-                "off": "1101021300ffffffffffffffffffffff",
-                "on": "1101021301ffffffffffffffffffffff",
-            },
-        },
-        "smoke_detector": {
-            "platform": "switch",
-            "name": "烟感",
-            "commands": {"off": "1101020400ff", "on": "1101020401ff"},
-        },
         "lightness": {
             "platform": "number",
             "name": "照明亮度",
             "commands": {
-                "10": "11010202ff0affff",
-                "15": "11010202ff0fffff",
-                "20": "11010202ff14ffff",
-                "25": "11010202ff19ffff",
-                "30": "11010202ff1effff",
-                "35": "11010202ff23ffff",
-                "40": "11010202ff28ffff",
-                "45": "11010202ff2dffff",
-                "50": "11010202ff32ffff",
-                "55": "11010202ff37ffff",
-                "60": "11010202ff3cffff",
-                "65": "11010202ff41ffff",
-                "70": "11010202ff46ffff",
-                "75": "11010202ff4bffff",
-                "80": "11010202ff50ffff",
-                "85": "11010202ff55ffff",
-                "90": "11010202ff5affff",
-                "95": "11010202ff5fffff",
-                "100": "11010202ff64ffff",
+                str(v): f"11010202ff{v:02x}ffff" for v in range(10, 105, 5)
             },
-        },
-        "gear": {
-            "platform": "select",
-            "name": "风机档位设置",
-            "commands": {
-                "off": "110101ff0100",
-                "low": "110101ff0201",
-                "medium": "110101ff0202",
-                "high": "110101ff0203",
-                "extreme": "110101ff0204",
-            },
-        },
-        "gesture": {
-            "platform": "select",
-            "name": "手势控制",
-            "commands": {"off": "1101020300ffffff", "on": "1101020301ffffff"},
-        },
-        "gesture_value": {
-            "platform": "select",
-            "name": "手势动作",
-            "commands": {
-                "power_toggle": "11010203ff01ffff",
-                "adjust_speed": "11010203ff02ffff",
-                "light_toggle": "11010203ff03ffff",
-                "power_and_speed": "11010203ff04ffff",
-            },
-        },
-        "gesture_sensitivity_value": {
-            "platform": "select",
-            "name": "手势灵敏度",
-            "commands": {
-                "low": "11010203ffff01ff",
-                "medium": "11010203ffff02ff",
-                "high": "11010203ffff03ff",
-            },
-        },
-        "inverter": {
-            "platform": "select",
-            "name": "变频模式",
-            "commands": {"off": "110101ff0802", "on": "110101ff0801"},
         },
     },
     "e1": {

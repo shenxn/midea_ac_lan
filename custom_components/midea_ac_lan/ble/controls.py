@@ -85,6 +85,7 @@ def status_fields(device: Any, raw: bytes) -> Any:  # ruff: ignore[complex-struc
         heater_flags = {
             "power": (12, 0),
             "cold_water_master": (30, 7),
+            "continuous_cold_water": (31, 2),
             "cold_water_dot": (30, 0),
             "cold_water_pressure": (30, 2),
         }
@@ -124,44 +125,49 @@ def status_fields(device: Any, raw: bytes) -> Any:  # ruff: ignore[complex-struc
             result[key] = (
                 "off" if p[1] in {0, 1} else "working" if p[1] in {2, 3, 4} else None
             )
-        if kind == 9 and p and p[0] in {0, 1}:
-            result["ai_butler"] = "on" if p[0] else "off"
+        if kind == 9:
+            if len(p) > 5 and p[5] in {0, 1}:
+                result["intelligent_anti_dry_burning"] = "on" if p[5] else "off"
+            if len(p) > 7 and p[7] != 255:
+                result["boost_volume"] = str(p[7])
+            if len(p) > 12 and p[12] != 255:
+                result["intelligent_anti_dry_burning_sensitivity"] = {
+                    0: "低",
+                    23: "中",
+                    44: "高",
+                }.get(p[12])
         if kind != 1:
             continue
         if len(p) > 1 and p[1] != 255:
-            result["power"] = "off" if p[1] in {0, 1, 5, 7} else "on"
-            result["wisdom_wind"] = "on" if p[1] == 13 else "off"
-            result["inverter"] = "on" if p[1] == 8 else "off"
+            result["power"] = "off" if p[1] in {0, 1, 5, 7, 14} else "on"
+            result["steaming"] = "on" if p[1] == 4 else "off"
         if len(p) > 2:
             result["gear"] = {
-                0: "off",
-                1: "low",
-                2: "medium",
-                3: "high",
-                4: "extreme",
+                0: "关",
+                1: "低速",
+                2: "高速",
+                3: "爆炒",
             }.get(p[2])
         if len(p) > 7 and p[7] != 255:
             result["lightness"] = str(p[7])
+        if len(p) > 10 and p[10] != 255:
+            if p[10] <= 7:
+                result["smoke_detector"] = "off"
+                result["smoke_detector_value"] = "关闭"
+            else:
+                result["smoke_detector"] = "on"
+                level = p[10] % 16
+                if 1 <= level <= 7:
+                    result["smoke_detector_value"] = f"{level}档"
+        if len(p) > 14 and p[14] != 255:
+            result["power_off_delay_timevalue"] = str(p[14])
         for key, index, threshold in [
             ("linkage", 12, 0),
-            ("smoke_detector", 10, 7),
             ("air_curtain_switch", 51, 0),
+            ("temp_sense_switch", 52, 0),
         ]:
             if len(p) > index and p[index] != 255:
                 result[key] = "on" if p[index] > threshold else "off"
-        if len(p) > 13 and p[13] != 255:
-            result["gesture"] = "on" if p[13] & 128 else "off"
-            result["gesture_value"] = {
-                1: "power_toggle",
-                2: "adjust_speed",
-                3: "light_toggle",
-                4: "power_and_speed",
-            }.get(p[13] & 15)
-            result["gesture_sensitivity_value"] = {
-                1: "low",
-                2: "medium",
-                3: "high",
-            }.get((p[13] >> 4) & 7)
     return result
 
 

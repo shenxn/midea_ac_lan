@@ -178,6 +178,67 @@ def match_advertisement(info: Any) -> Appliance | None:
     return None
 
 
+HOOD_WORK_STATUS = {
+    0: "初始化",
+    1: "已关机",
+    2: "运行中",
+    3: "延时关机中",
+    4: "蒸汽洗中",
+    5: "故障",
+    6: "清洗中",
+    7: "自检中",
+    8: "变频巡航中",
+    9: "静音档",
+    10: "自净洗中",
+    12: "风道检测中",
+    13: "智慧新风中",
+    14: "紧急呼叫",
+    15: "运行中",
+}
+
+
+def _parse_hood(raw: bytes) -> dict[str, Any]:
+    """Decode exact-model 730006AE range hood telemetry."""
+    state: dict[str, Any] | None = None
+    ai_remind_dry: bool | None = None
+    pos = 11
+    while pos + 2 <= len(raw) - 1:
+        kind, length = raw[pos : pos + 2]
+        if pos + 2 + length > len(raw) - 1:
+            break
+        pkg = raw[pos + 2 : pos + 2 + length]
+        pos += 2 + length
+        if kind == 1 and len(pkg) >= 7 and 255 not in {pkg[1], pkg[2], pkg[6]}:
+            state = {
+                "power": pkg[1] not in {0, 1, 5, 7, 14},
+                "gear": pkg[2],
+                "light": bool(pkg[6]),
+                "work_status": HOOD_WORK_STATUS.get(pkg[1], str(pkg[1])),
+            }
+            if len(pkg) > 5 and pkg[5] != 255:
+                state["hotclean_remaining_minutes"] = pkg[5]
+            if len(pkg) > 15 and pkg[15] != 255:
+                state["remaining_time"] = pkg[15]
+            if len(pkg) > 17 and pkg[16] != 255:
+                state["total_working_time"] = pkg[16] * 256 + pkg[17]
+            if len(pkg) > 18:
+                state["hotclean_tips"] = bool(pkg[18] & 4)
+                state["is_error"] = bool(pkg[18] & 128)
+            if len(pkg) > 19:
+                state["error_code"] = (
+                    f"E{pkg[19]}" if pkg[19] not in {0, 255} else "无故障"
+                )
+            if len(pkg) > 28 and pkg[27] != 255 and pkg[28] != 255:
+                state["wind_pressure"] = pkg[27] * 256 + pkg[28]
+        elif kind == 9 and len(pkg) > 11 and pkg[11] != 255:
+            ai_remind_dry = bool(pkg[11] & 4)
+    if state is None:
+        raise ValueError("Unsupported status format")
+    if ai_remind_dry is not None:
+        state["ai_remind_dry"] = ai_remind_dry
+    return state
+
+
 def parse(device: Any, raw: bytes) -> Any:
     """Validate an exact-model status frame before exposing fields."""
     if device == DISH:
@@ -196,19 +257,7 @@ def parse(device: Any, raw: bytes) -> Any:
     if device == HEATER and raw[10:12] == b"\x01\x01" and len(raw) >= 40:
         return _parse_heater(raw)
     if device == HOOD and raw[8] == 2:
-        pos = 11
-        while pos + 2 <= len(raw) - 1:
-            kind, length = raw[pos : pos + 2]
-            if pos + 2 + length > len(raw) - 1:
-                break
-            pkg = raw[pos + 2 : pos + 2 + length]
-            if kind == 1 and len(pkg) >= 7 and 255 not in {pkg[1], pkg[2], pkg[6]}:
-                return {
-                    "power": pkg[1] not in {0, 1, 5, 7},
-                    "gear": pkg[2],
-                    "light": bool(pkg[6]),
-                }
-            pos += 2 + length
+        return _parse_hood(raw)
     raise ValueError("Unsupported status format")
 
 

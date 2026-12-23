@@ -126,8 +126,22 @@ class Link:
             if field != "new_filter_reset" and matches(field, value, observed):
                 return state
             await self.send(self.session.request(frame))
+            if field == "continuous_cold_water" and value == "off":
+                stop_frame = command(
+                    self.profile,
+                    "cold_water_master",
+                    "off",
+                    observed,
+                    allow_cycle=allow_cycle,
+                )
+                await self.send(self.session.request(stop_frame))
             # One write only. Poll until the appliance confirms the desired state.
-            for delay in (0.45, 0.8, 1.5):
+            delays = (
+                (1.5, 2.5, 3.0, 4.0, 4.0)
+                if field == "continuous_cold_water"
+                else (0.45, 0.8, 1.5)
+            )
+            for delay in delays:
                 await asyncio.sleep(delay)
                 state = await self.query()
                 if matches(field, value, state["controls"]):

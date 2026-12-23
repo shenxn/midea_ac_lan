@@ -23,6 +23,14 @@ SENSORS = {
     "rinse_level": ("亮碟剂档位", None),
     "humidity": ("湿度", "%"),
 }
+HOOD_SENSORS: dict[str, tuple[str, str | None]] = {
+    "work_status": ("运行状态", None),
+    "remaining_time": ("延时剩余时间", "min"),
+    "total_working_time": ("累计工作时长", "min"),
+    "hotclean_remaining_minutes": ("蒸汽洗剩余时间", "min"),
+    "wind_pressure": ("当前风压", "Pa"),
+    "error_code": ("故障代码", None),
+}
 HEATER_SENSORS: dict[str, tuple[str, str | None]] = {
     "temperature": ("设定温度", "°C"),
     "outlet": ("出水温度", "°C"),
@@ -73,7 +81,7 @@ async def async_setup_entry(_hass: Any, entry: Any, async_add_entities: Any) -> 
     """Create the model-specific Bluetooth entities."""
     profile = entry.runtime_data.profile
     fields: dict[str, tuple[str, str | None]] = (
-        {} if profile == HOOD else HEATER_SENSORS
+        HOOD_SENSORS if profile == HOOD else HEATER_SENSORS
     )
     if profile == DISH:
         fields = SENSORS

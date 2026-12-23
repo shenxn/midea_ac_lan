@@ -21,6 +21,13 @@ NAMES = {
 }
 
 
+HOOD_BINARY = {
+    "hotclean_tips": "清洗提醒",
+    "is_error": "设备故障",
+    "ai_remind_dry": "干烧告警",
+}
+
+
 HEATER_BINARY = {
     "burning": "燃烧反馈",
     "new_filter_problem": "全维恒净芯异常",
@@ -41,7 +48,7 @@ class ApplianceBinary(ApplianceEntity, BinarySensorEntity):
 async def async_setup_entry(_hass: Any, entry: Any, async_add_entities: Any) -> None:
     """Create the model-specific Bluetooth entities."""
     profile = entry.runtime_data.profile
-    fields = {} if profile == HOOD else HEATER_BINARY
+    fields = HOOD_BINARY if profile == HOOD else HEATER_BINARY
     if profile == DISH:
         fields = NAMES
     if profile == PURIFIER:
@@ -51,7 +58,13 @@ async def async_setup_entry(_hass: Any, entry: Any, async_add_entities: Any) -> 
         sensor = ApplianceBinary(entry.runtime_data, key, name)
         if key == "door":
             sensor._attr_device_class = "door"  # ruff: ignore[private-member-access] - Set HA metadata before adding the entity.
-        elif key in {"new_filter_problem", "cruise_antifreeze_error"}:
+        elif key in {
+            "new_filter_problem",
+            "cruise_antifreeze_error",
+            "hotclean_tips",
+            "is_error",
+            "ai_remind_dry",
+        }:
             sensor._attr_device_class = "problem"  # ruff: ignore[private-member-access] - Set HA metadata before adding the entity.
         entities.append(sensor)
     async_add_entities(entities)

@@ -13,7 +13,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .appliances import DEVICES, DISH
+from .appliances import DEVICES, DISH, HEATER
 from .client import connect
 from .migration import adopt_legacy_dishwasher
 
@@ -34,16 +34,18 @@ class Appliance(DataUpdateCoordinator):
 
     def __init__(self, hass: Any, entry: Any) -> None:
         """Initialize the model-specific Bluetooth state."""
+        profile = DEVICES[entry.data["sn8"]]
+        interval = 20 if profile == HEATER else 90
         super().__init__(
             hass,
             logging.getLogger(__name__),
             name=entry.title,
             config_entry=entry,
-            update_interval=timedelta(seconds=90),
+            update_interval=timedelta(seconds=interval),
             always_update=False,
         )
         self.lock = asyncio.Lock()
-        self.profile = DEVICES[entry.data["sn8"]]
+        self.profile = profile
         self.address = entry.data["address"]
         self.allow_cycle = entry.options.get("allow_dishwasher_cycle", False) is True
 
