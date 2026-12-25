@@ -134,6 +134,41 @@ def test_cycle_start_needs_explicit_opt_in_at_wire_boundary() -> None:
         {},
         allow_cycle=True,
     )[10:15] == bytes.fromhex("0803020a03")
+    assert command(
+        DISH,
+        "wash_mode",
+        "hotpot_wash_extra_rinse_1_boost",
+        {},
+        allow_cycle=True,
+    )[10:17] == bytes.fromhex("08031209030002")
+    assert command(
+        DISH,
+        "wash_mode",
+        "quietnight_wash_boost",
+        {},
+        allow_cycle=True,
+    )[10:17] == bytes.fromhex("08031300030002")
+    assert command(
+        DISH,
+        "wash_mode",
+        "glass_wash_extra_rinse_2_boost",
+        {},
+        allow_cycle=True,
+    )[10:17] == bytes.fromhex("0803050a030002")
+    assert command(
+        DISH,
+        "wash_mode",
+        "oilnet_wash_extra_rinse_1",
+        {},
+        allow_cycle=True,
+    )[10:15] == bytes.fromhex("0803160903")
+    assert command(
+        DISH,
+        "wash_mode",
+        "self_clean_extra_rinse_2",
+        {},
+        allow_cycle=True,
+    )[10:15] == bytes.fromhex("08030a0a03")
     assert command(DISH, "auto_throw", "on", {})[10:24] == bytes.fromhex(
         "81000000ffffffffffffff01ffff",
     )
@@ -256,3 +291,20 @@ def test_dishwasher_auto_throw_and_extra_rinse_readback() -> None:
     assert plain_values["wash_mode"] == "strong_wash"
     assert plain_values["auto_throw"] == "off"
     assert parse_status(raw2)["low_detergent"] is False
+
+    # Verify more_dry_wash (加强洗涤, byte 54 bit 1 = 0x02) + extra rinse readback
+    extra_body[2] = 0x12  # hotpot_wash
+    extra_body[3] = 9
+    extra_body[54] = 0x02
+    assert (
+        status_fields(DISH, report(extra_body))["wash_mode"]
+        == "hotpot_wash_extra_rinse_1_boost"
+    )
+    extra_body[2] = 0x13  # quietnight_wash
+    extra_body[3] = 0
+    assert (
+        status_fields(DISH, report(extra_body))["wash_mode"]
+        == "quietnight_wash_boost"
+    )
+    extra_body[54] = 0x00
+    assert status_fields(DISH, report(extra_body))["wash_mode"] == "quietnight_wash"

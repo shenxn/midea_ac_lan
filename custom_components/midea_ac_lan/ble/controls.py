@@ -70,7 +70,7 @@ def status_fields(device: Any, raw: bytes) -> Any:  # ruff: ignore[complex-struc
             result["auto_throw"] = "on" if b[37] & 4 else "off"
         if len(b) > 61:
             result["knock_sensor_door_action"] = "on" if b[61] & 32 else "off"
-        modes_by_pair: dict[tuple[int, int], str] = {}
+        modes_by_tuple: dict[tuple[int, int, bool], str] = {}
         modes_by_code: dict[int, str] = {}
         for name, body in (
             group(device, True).get("wash_mode", {}).get("commands", {}).items()
@@ -78,11 +78,16 @@ def status_fields(device: Any, raw: bytes) -> Any:  # ruff: ignore[complex-struc
             if body.startswith("0803") and len(body) >= 6:
                 code = int(body[4:6], 16)
                 additional = int(body[6:8], 16) if len(body) >= 8 else 0
-                modes_by_pair[code, additional] = name
-                if additional == 0:
+                boost = bool(int(body[12:14], 16) & 2) if len(body) >= 14 else False
+                modes_by_tuple[code, additional, boost] = name
+                if additional == 0 and not boost:
                     modes_by_code[code] = name
+        observed_boost = len(b) > 54 and bool(b[54] & 2)
         result["wash_mode"] = (
-            modes_by_pair.get((b[2], b[3]), modes_by_code.get(b[2]))
+            modes_by_tuple.get(
+                (b[2], b[3], observed_boost),
+                modes_by_tuple.get((b[2], b[3], False), modes_by_code.get(b[2])),
+            )
             if b[1] == 3
             else "待机（停止）"
             if b[1] == 0
