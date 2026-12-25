@@ -41,7 +41,8 @@ def parse_status(frame: bytes) -> Any:
         or frame[2] != 0xE1
         or len(frame) != frame[1] + 1
         or sum(frame[1:]) % 256
-        or frame[9:11] != b"\x03\x00"
+        or frame[9] not in {3, 4}
+        or frame[10] != 0
     ):
         raise ValueError("Unexpected E1 query response")
     b = frame[10:-1]

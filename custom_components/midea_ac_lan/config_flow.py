@@ -1065,24 +1065,53 @@ class MideaLanOptionsFlowHandler(OptionsFlow):
 
         """
         if self._config_entry.data.get("transport") == "bluetooth":
-            if self._config_entry.data.get("sn8") == "7600002B":
-                if user_input is not None:
-                    return self.async_create_entry(title="", data=user_input)
-                return self.async_show_form(
-                    step_id="init",
-                    data_schema=vol.Schema(
-                        {
-                            vol.Required(
-                                "allow_dishwasher_cycle",
-                                default=self._config_entry.options.get(
-                                    "allow_dishwasher_cycle",
-                                    False,
-                                ),
-                            ): bool,
-                        },
+            from .ble import (  # ruff: ignore[import-outside-top-level] - Load Bluetooth defaults only for BLE entries.
+                CONF_BLE_PERSISTENT,
+                default_persistent,
+                default_refresh_interval,
+            )
+            from .ble.appliances import (  # ruff: ignore[import-outside-top-level] - Load Bluetooth profiles only for BLE entries.
+                DEVICES as BLE_DEVICES,
+            )
+            from .ble.appliances import (  # ruff: ignore[import-outside-top-level] - Load Bluetooth profiles only for BLE entries.
+                DISH,
+            )
+
+            profile = BLE_DEVICES.get(self._config_entry.data.get("sn8", ""))
+            if profile is None:
+                return self.async_abort(reason="ble_no_options")
+            if user_input is not None:
+                return self.async_create_entry(title="", data=user_input)
+            ble_schema: dict[Any, Any] = {
+                vol.Required(
+                    CONF_BLE_PERSISTENT,
+                    default=self._config_entry.options.get(
+                        CONF_BLE_PERSISTENT,
+                        default_persistent(profile),
                     ),
-                )
-            return self.async_abort(reason="ble_no_options")
+                ): bool,
+                vol.Required(
+                    CONF_REFRESH_INTERVAL,
+                    default=self._config_entry.options.get(
+                        CONF_REFRESH_INTERVAL,
+                        default_refresh_interval(profile),
+                    ),
+                ): vol.All(vol.Coerce(int), vol.Range(min=10, max=3600)),
+            }
+            if profile == DISH:
+                ble_schema[
+                    vol.Required(
+                        "allow_dishwasher_cycle",
+                        default=self._config_entry.options.get(
+                            "allow_dishwasher_cycle",
+                            False,
+                        ),
+                    )
+                ] = bool
+            return self.async_show_form(
+                step_id="init",
+                data_schema=vol.Schema(ble_schema),
+            )
         if self._device_type == CONF_ACCOUNT:
             return self.async_abort(reason="account_option")
         if user_input is not None:

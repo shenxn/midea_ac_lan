@@ -338,3 +338,103 @@ async def test_connect_matches_duplicate_company_id_in_raw_advertisement() -> No
         with pytest.raises(ConnectionError, match="Matching"):
             async with client.connect(Mock(), DISH, ADDRESS):
                 pytest.fail("Truncated raw frame must not connect")
+
+
+async def test_link_push_decoding_drain_and_lifecycle() -> None:
+    """Verify idle unsolicited push handling, queue drain, and disconnect state."""
+    pushed: list[dict[str, Any]] = []
+    fake_client = AsyncMock()
+    fake_client.is_connected = True
+    link = client.Link(fake_client, HOOD, ADDRESS, on_push=pushed.append)
+    assert link.is_connected
+    link.session.key = b"0" * 16
+
+    # Idle unsolicited 0x04 report frame dispatches directly to on_push.
+    report = bytearray(bytes(9) + b"\x04" + bytes(5))
+    report[2] = HOOD.kind
+    report_pkt = link.session.request(bytes(report))
+    with (
+        patch.object(client, "parse", return_value={"power": True}),
+        patch.object(client, "status_fields", return_value={"gear": "高速"}),
+    ):
+        link.notified(None, report_pkt)
+    assert pushed == [{"power": True, "controls": {"gear": "高速"}}]
+
+    # Unsolicited non-business, wrong-kind, or corrupted frames are safely ignored.
+    link.notified(None, link.session.packet(1, b"abc"))
+    wrong_kind = bytearray(report)
+    wrong_kind[2] = DISH.kind
+    link.notified(None, link.session.request(bytes(wrong_kind)))
+    link.notified(None, b"\xaa\x55\x05\x01\x03\x00\xf7")
+    assert len(pushed) == 1
+
+    # Stale frames queued before query() are drained prior to sending.
+    link._waiting = True
+    link.notified(None, link.session.packet(1, b"stale"))
+    assert link.queue.qsize() == 1
+    link._drain_queue()
+    assert link.queue.empty()
+
+    # _handle_push returns early when no callback/key or controls already present.
+    link._on_push = None
+    link._handle_push(report_pkt)
+    link._on_push = pushed.append
+    with patch.object(client, "parse", return_value={"controls": {"gear": "关"}}):
+        link._handle_push(report_pkt)
+    assert pushed[-1] == {"controls": {"gear": "关"}}
+
+    # mark_disconnected and close update is_connected and swallow disconnect errors.
+    fake_client.is_connected = False
+    assert not link.is_connected
+    fake_client.is_connected = True
+    link.mark_disconnected()
+    assert not link.is_connected
+    fake_client.disconnect.side_effect = RuntimeError("already gone")
+    await link.close()
+    fake_client.disconnect.assert_awaited_once()
+
+
+async def test_open_link_passes_disconnected_callback_and_cleans_up() -> None:
+    """Verify open_link forwards disconnected_callback and keeps session open."""
+    info = SimpleNamespace(
+        manufacturer_data={1704: b"x" + HEATER.sn8 + b"E3"},
+        time=100,
+    )
+    device = object()
+    fake = AsyncMock()
+    fake.services = Mock()
+    fake.is_connected = True
+    on_disc = Mock()
+    on_push = Mock()
+    with (
+        patch.object(
+            client.bluetooth,
+            "async_last_service_info",
+            return_value=info,
+        ),
+        patch.object(
+            client.bluetooth,
+            "async_ble_device_from_address",
+            return_value=device,
+        ),
+        patch.object(client, "monotonic", return_value=100),
+        patch.object(
+            client,
+            "establish_connection",
+            new=AsyncMock(return_value=fake),
+        ) as establish,
+        patch.object(client.Link, "handshake", new=AsyncMock()),
+    ):
+        link = await client.open_link(
+            Mock(),
+            HEATER,
+            ADDRESS,
+            disconnected_callback=on_disc,
+            on_push=on_push,
+        )
+        assert link.is_connected
+        assert establish.call_args.kwargs["disconnected_callback"] is on_disc
+        assert establish.call_args.kwargs["max_attempts"] == 3
+        fake.disconnect.assert_not_awaited()
+        await link.close()
+        fake.disconnect.assert_awaited_once()

@@ -249,7 +249,7 @@ def parse(device: Any, raw: bytes) -> Any:
         or raw[2] != device.kind
         or raw[1] + 1 != len(raw)
         or sum(raw[1:]) % 256
-        or raw[9] != 3
+        or raw[9] not in {3, 4}
     ):
         raise ValueError("Invalid appliance status")
     if device == PURIFIER:

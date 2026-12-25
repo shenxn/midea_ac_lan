@@ -1,9 +1,10 @@
-"""Open a short authenticated GATT session through HA's Bluetooth manager."""
+"""Manage authenticated GATT sessions through HA's Bluetooth manager."""
 
 # BLE state and catalog mappings contain heterogeneous protocol values.
 # ruff: file-ignore[any-type, docstring-missing-returns, docstring-missing-exception, magic-value-comparison]
 import asyncio
-from contextlib import asynccontextmanager
+from collections.abc import Callable
+from contextlib import asynccontextmanager, suppress
 from time import monotonic
 from typing import Any
 
@@ -18,13 +19,68 @@ from .protocol import NOTIFY, SERVICE, WRITE, Session
 class Link:
     """Link interface for exact-model Bluetooth appliances."""
 
-    def __init__(self, client: Any, profile: Any, address: str) -> None:
+    def __init__(
+        self,
+        client: Any,
+        profile: Any,
+        address: str,
+        *,
+        on_push: Callable[[dict[str, Any]], None] | None = None,
+    ) -> None:
         """Initialize the model-specific Bluetooth state."""
         self.profile = profile
         self.client = client
         self.session = Session(profile.kind, profile.sn8, address)
         self.buf = bytearray()
         self.queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=32)
+        self._on_push = on_push
+        self._waiting = False
+        self._disconnected = False
+
+    @property
+    def is_connected(self) -> bool:
+        """Whether the underlying GATT connection is still usable."""
+        if self._disconnected:
+            return False
+        connected = getattr(self.client, "is_connected", True)
+        return connected if isinstance(connected, bool) else True
+
+    def mark_disconnected(self) -> None:
+        """Mark the link disconnected after a peer drop or explicit close."""
+        self._disconnected = True
+
+    async def close(self) -> None:
+        """Disconnect cleanly without propagating teardown errors."""
+        self._disconnected = True
+        with suppress(Exception):
+            await self.client.disconnect()
+
+    def _decode_status(self, raw: bytes) -> dict[str, Any] | None:
+        """Parse a status/report UART frame for this appliance, or return None."""
+        if (
+            len(raw) < 11
+            or raw[9:10] not in {b"\x03", b"\x04"}
+            or raw[2:3] != bytes([self.profile.kind])
+        ):
+            return None
+        state = parse(self.profile, raw)
+        if "controls" not in state:
+            state["controls"] = status_fields(self.profile, raw)
+        return state
+
+    def _handle_push(self, raw: bytes) -> None:
+        """Decode unsolicited appliance status frames when idle."""
+        if self._on_push is None or self.session.key is None:
+            return
+        try:
+            received, body = self.session.decode(raw)
+            if received != 4:
+                return
+            state = self._decode_status(body)
+        except Exception:  # ruff: ignore[blind-except] - Malformed unsolicited frames must not break BLE notify handling.
+            return
+        if state is not None:
+            self._on_push(state)
 
     def notified(self, _: Any, chunk: bytes | bytearray) -> None:
         """Reassemble bounded notification fragments into complete frames."""
@@ -38,8 +94,16 @@ class Link:
                 return
             raw = bytes(self.buf[:size])
             del self.buf[:size]
+            if not self._waiting and self._on_push is not None and self.session.key:
+                self._handle_push(raw)
+                continue
             if not self.queue.full():
                 self.queue.put_nowait(raw)
+
+    def _drain_queue(self) -> None:
+        """Discard stale queued frames before issuing a fresh request."""
+        while not self.queue.empty():
+            self.queue.get_nowait()
 
     async def send(self, data: Any) -> None:
         """Send one acknowledged GATT write."""
@@ -47,11 +111,15 @@ class Link:
 
     async def receive(self, cmd: int, wait_seconds: float) -> Any:
         """Wait for the requested handshake or appliance response."""
-        async with asyncio.timeout(wait_seconds):
-            while True:
-                received, body = self.session.decode(await self.queue.get())
-                if received == cmd:
-                    return body
+        self._waiting = True
+        try:
+            async with asyncio.timeout(wait_seconds):
+                while True:
+                    received, body = self.session.decode(await self.queue.get())
+                    if received == cmd:
+                        return body
+        finally:
+            self._waiting = False
 
     async def step(self, cmd: int, make_packet: Any) -> Any:
         """Retry one handshake step with bounded timeouts."""
@@ -77,6 +145,7 @@ class Link:
 
     async def query(self) -> Any:
         """Read fresh appliance status, ignoring unrelated replies."""
+        self._drain_queue()
         for delay in (0.18, 1, 1.5, 2):  # ruff: ignore[too-many-nested-blocks] - Bounded retries contain a filtered receive loop.
             await self.send(self.session.request(self.profile.query))
             try:  # ruff: ignore[too-many-statements-in-try-clause] - Only packet parsing and bounded receive can time out.
@@ -168,16 +237,15 @@ class Link:
         raise ValueError("Appliance setting not confirmed by readback")
 
 
-@asynccontextmanager
-async def connect(hass: Any, profile: Any, address: str) -> Any:
-    """Open a fresh authenticated proxy session and always disconnect.
-
-    Yields
-    ------
-    Link
-        The authenticated link, valid only within this context.
-
-    """
+async def open_link(
+    hass: Any,
+    profile: Any,
+    address: str,
+    *,
+    disconnected_callback: Callable[[Any], None] | None = None,
+    on_push: Callable[[dict[str, Any]], None] | None = None,
+) -> Link:
+    """Open and authenticate a BLE GATT link through HA's Bluetooth manager."""
     info = bluetooth.async_last_service_info(hass, address, connectable=True)
 
     def get_device() -> Any:
@@ -193,19 +261,48 @@ async def connect(hass: Any, profile: Any, address: str) -> Any:
         raise ConnectionError("Matching COLMO advertisement unavailable")
     if monotonic() - info.time > 90:
         raise ConnectionError("Waiting for a new appliance advertisement")
+    kwargs: dict[str, Any] = {
+        "max_attempts": 3,
+        "ble_device_callback": get_device,
+    }
+    if disconnected_callback is not None:
+        kwargs["disconnected_callback"] = disconnected_callback
     client = await establish_connection(
         BleakClientWithServiceCache,
         device,
         profile.name,
-        max_attempts=2,
-        ble_device_callback=get_device,
+        **kwargs,
     )
-    try:
+
+    def _require_service() -> None:
         if client.services.get_service(SERVICE) is None:
             raise ValueError("Appliance BLE service absent")
-        link = Link(client, profile, address)
+
+    try:
+        _require_service()
+        link = Link(client, profile, address, on_push=on_push)
         await client.start_notify(NOTIFY, link.notified)
         await link.handshake()
+    except BaseException:
+        with suppress(Exception):
+            await client.disconnect()
+        raise
+    else:
+        return link
+
+
+@asynccontextmanager
+async def connect(hass: Any, profile: Any, address: str) -> Any:
+    """Open a short authenticated proxy session and always disconnect.
+
+    Yields
+    ------
+    Link
+        The authenticated link, valid only within this context.
+
+    """
+    link = await open_link(hass, profile, address)
+    try:
         yield link
     finally:
-        await client.disconnect()
+        await link.close()

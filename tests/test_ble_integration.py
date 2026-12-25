@@ -24,7 +24,7 @@ from tests.ha import MockConfigEntry
 ADDRESS = "02:00:00:00:00:01"
 
 
-def entry(profile: Any = PURIFIER) -> Any:
+def entry(profile: Any = PURIFIER, options: dict[str, Any] | None = None) -> Any:
     """Apply entry."""
     return MockConfigEntry(
         domain="midea_ac_lan",
@@ -35,14 +35,17 @@ def entry(profile: Any = PURIFIER) -> Any:
             "sn8": profile.sn8.decode(),
             "type": profile.kind,
         },
+        options=options or {},
     )
 
 
 async def test_coordinator_poll_write_and_errors(hass: Any) -> None:
-    """Verify coordinator poll write and errors."""
-    e = entry()
+    """Verify short-lived coordinator poll, write, backoff, and errors."""
+    e = entry(PURIFIER)
     e.add_to_hass(hass)
     coordinator = ble.Appliance(hass, e)
+    assert not coordinator.persistent
+    assert coordinator.update_interval.total_seconds() == 900
     link = SimpleNamespace(
         query=AsyncMock(return_value={"power": False}),
         set_option=AsyncMock(return_value={"power": True}),
@@ -60,7 +63,10 @@ async def test_coordinator_poll_write_and_errors(hass: Any) -> None:
         """
         yield link
 
-    with patch.object(ble, "connect", connection):
+    with (
+        patch.object(ble, "connect", connection),
+        patch.object(ble, "monotonic", return_value=100.0) as clock,
+    ):
         assert await coordinator._async_update_data() == {"power": False}
         await coordinator.write("control_power", "on")
         assert coordinator.data == {"power": True}
@@ -72,9 +78,152 @@ async def test_coordinator_poll_write_and_errors(hass: Any) -> None:
         link.query.side_effect = ConnectionError("offline")
         with pytest.raises(UpdateFailed, match="offline"):
             await coordinator._async_update_data()
+        # Exponential backoff blocks immediate poll retries while offline.
+        coordinator.last_update_success = False
+        clock.return_value = 105.0
+        with pytest.raises(UpdateFailed, match="Backing off"):
+            await coordinator._async_update_data()
+        # Explicit writes bypass poll backoff.
         link.set_option.side_effect = ValueError("not confirmed")
         with pytest.raises(HomeAssistantError, match="unconfirmed"):
             await coordinator.write("control_power", "on")
+
+
+def _make_fake_link(query_res: Any = None, write_res: Any = None) -> Any:
+    """Create a fake BLE Link with mutable connection state."""
+    fake = SimpleNamespace(
+        is_connected=True,
+        query=AsyncMock(return_value=query_res or {"power": True}),
+        set_option=AsyncMock(return_value=write_res or {"power": False}),
+        close=AsyncMock(),
+        mark_disconnected=Mock(),
+    )
+
+    def _mark() -> None:
+        fake.is_connected = False
+
+    fake.mark_disconnected.side_effect = _mark
+    return fake
+
+
+async def test_persistent_coordinator_reuses_link_and_handles_push(
+    hass: Any,
+) -> None:
+    """Verify persistent BLE session reuse, single retry on drop, and push updates."""
+    e = entry(HEATER)
+    e.add_to_hass(hass)
+    coordinator = ble.Appliance(hass, e)
+    assert coordinator.persistent
+    assert coordinator.update_interval.total_seconds() == 20
+    assert ble.default_refresh_interval(HOOD) == 60
+    assert ble.default_refresh_interval(DISH) == 90
+
+    link1 = _make_fake_link({"power": True})
+    link2 = _make_fake_link({"power": True, "burning": True})
+    captured_cbs: list[tuple[Any, Any]] = []
+
+    async def fake_open(
+        _hass: Any,
+        _profile: Any,
+        _address: str,
+        *,
+        disconnected_callback: Any = None,
+        on_push: Any = None,
+    ) -> Any:
+        captured_cbs.append((disconnected_callback, on_push))
+        return link1 if len(captured_cbs) == 1 else link2
+
+    with patch.object(ble, "open_link", side_effect=fake_open) as opener:
+        # First poll opens link1; second poll and write reuse link1 without reopening.
+        assert await coordinator._async_update_data() == {"power": True}
+        assert coordinator.is_connected
+        assert await coordinator._async_update_data() == {"power": True}
+        await coordinator.write("control_power", "off")
+        assert opener.call_count == 1
+
+        # Push callback updates coordinator state directly.
+        _, on_push = captured_cbs[0]
+        on_push({"power": True, "outlet": 48})
+        assert coordinator.data == {"power": True, "outlet": 48}
+
+        # Error on reused link drops link1 and transparently retries once on link2.
+        link1.query.side_effect = TimeoutError("stale")
+        assert await coordinator._async_update_data() == {
+            "power": True,
+            "burning": True,
+        }
+        assert opener.call_count == 2
+        link1.close.assert_awaited_once()
+
+        # Peer disconnect callback clears cached link2 and ignores empty/stale refs.
+        on_disc2, _ = captured_cbs[1]
+        on_disc2(None)
+        assert not coordinator.is_connected
+        coordinator._on_disconnected(None, [])
+        coordinator._on_disconnected(None, [link1])
+
+
+async def test_persistent_coordinator_backoff_retry_failure_and_close(
+    hass: Any,
+) -> None:
+    """Verify persistent reconnect backoff, retry teardown, and close guards."""
+    e = entry(HEATER)
+    e.add_to_hass(hass)
+    coordinator = ble.Appliance(hass, e)
+
+    # Reconnect failure when retry also fails drops both links and advances backoff.
+    link3 = _make_fake_link()
+    link4 = _make_fake_link()
+    link3.query.side_effect = TimeoutError("stale3")
+    link4.query.side_effect = TimeoutError("stale4")
+    coordinator._link = link3
+    with (
+        patch.object(ble, "open_link", new=AsyncMock(return_value=link4)),
+        patch.object(ble, "monotonic", return_value=200.0) as clock,
+        pytest.raises(UpdateFailed, match="stale4"),
+    ):
+        await coordinator._async_update_data()
+    link3.close.assert_awaited_once()
+    link4.close.assert_awaited_once()
+
+    # Exponential backoff blocks immediate reconnects until window elapses.
+    coordinator.last_update_success = False
+    assert not coordinator.can_wake_reconnect(210.0)
+    assert coordinator.can_wake_reconnect(215.0)
+    clock.return_value = 210.0
+    with (
+        patch.object(ble, "monotonic", return_value=210.0),
+        pytest.raises(UpdateFailed, match="Backing off"),
+    ):
+        await coordinator._async_update_data()
+
+    # Closing while open_link resolves releases the newly created link.
+    link5 = _make_fake_link()
+
+    async def close_mid_open(*_a: Any, **_kw: Any) -> Any:
+        coordinator._closed = True
+        return link5
+
+    coordinator._link = None
+    with (
+        patch.object(ble, "open_link", side_effect=close_mid_open),
+        pytest.raises(ConnectionError, match="closed"),
+    ):
+        await coordinator._ensure_link()
+    link5.close.assert_awaited_once()
+
+    # Closing releases active link and blocks further requests and pushes.
+    coordinator._closed = False
+    link6 = _make_fake_link()
+    coordinator._link = link6
+    coordinator.data = {"power": True}
+    await coordinator.async_close()
+    link6.close.assert_awaited_once()
+    coordinator._on_push({"power": False})
+    assert coordinator.data == {"power": True}
+    assert not coordinator.can_wake_reconnect(999.0)
+    with pytest.raises(UpdateFailed, match="closed"):
+        await coordinator._async_update_data()
 
 
 @pytest.mark.parametrize("profile", [DISH, PURIFIER])
@@ -82,9 +231,17 @@ async def test_setup_advertisement_backoff_and_unload(profile: Any) -> None:
     """Verify setup advertisement backoff and unload."""
     e = Mock()
     e.data = {"transport": "bluetooth"}
-    coord = Mock(profile=profile, address=ADDRESS, last_update_success=True)
+    coord = Mock(
+        profile=profile,
+        address=ADDRESS,
+        last_update_success=True,
+        persistent=profile == DISH,
+        is_connected=profile == DISH,
+    )
     coord.async_refresh = AsyncMock()
     coord.async_request_refresh = AsyncMock()
+    coord.async_close = AsyncMock()
+    coord.can_wake_reconnect = Mock(return_value=True)
     task = Mock()
     task.done.return_value = False
 
@@ -109,14 +266,17 @@ async def test_setup_advertisement_backoff_and_unload(profile: Any) -> None:
         assert adopt.call_count == int(profile == DISH)
         callback = register.call_args.args[1]
         info = SimpleNamespace(time=100)
-        callback(info, None)  # already healthy
+        callback(info, None)  # already healthy & connected
         e.async_create_background_task.assert_not_called()
         coord.last_update_success = False
         callback(SimpleNamespace(time=0), None)  # stale report
         e.async_create_background_task.assert_not_called()
+        coord.can_wake_reconnect.return_value = False
+        callback(info, None)  # in backoff cooldown
+        e.async_create_background_task.assert_not_called()
+        coord.can_wake_reconnect.return_value = True
         callback(info, None)
         assert e.async_create_background_task.call_count == 1
-        callback(info, None)  # cooldown
         clock.return_value = 131
         info.time = 131
         callback(info, None)  # still running
@@ -128,6 +288,7 @@ async def test_setup_advertisement_backoff_and_unload(profile: Any) -> None:
         await listener(hass, e)
         hass.config_entries.async_reload.assert_awaited_once_with(e.entry_id)
         assert await midea_ac_lan.async_unload_entry(hass, e)
+        coord.async_close.assert_awaited_once()
 
 
 @pytest.mark.parametrize("profile", [DISH, HOOD, HEATER, PURIFIER])
@@ -201,7 +362,7 @@ async def test_control_entities_readback_unknowns_and_commands() -> None:  # ruf
             "antifreeze": "on",
             "zero_water_mode": "标准模式",
             "lightness": "35",
-            "gear": "high",
+            "gear": "高速",
             "power": "on",
             "air_set_hour": "12",
         },
@@ -224,8 +385,8 @@ async def test_control_entities_readback_unknowns_and_commands() -> None:  # ruf
     await oldlock.async_lock()
     await oldlock.async_unlock()
     choice = ce.Choice(coord, "gear", group(HOOD)["gear"])
-    assert choice.current_option == "high"
-    await choice.async_select_option("off")
+    assert choice.current_option == "高速"
+    await choice.async_select_option("关")
     brightness = ce.Brightness(coord, "lightness", group(HOOD)["lightness"])
     assert brightness.value == 35
     await brightness.async_set_native_value(40)
@@ -265,7 +426,7 @@ async def test_control_entities_readback_unknowns_and_commands() -> None:  # ruf
     )
     assert hold.native_unit_of_measurement == "min"
     coord.data["controls"]["cold_hold_duration"] = "30"
-    assert hold.native_value == 3.0
+    assert hold.native_value == pytest.approx(3.0)
     await hold.async_set_native_value(3.5)
     coord.write.assert_awaited_with("control_cold_hold_duration", "35")
     with pytest.raises(ValueError, match="Integer"):
@@ -327,11 +488,28 @@ async def test_config_flow_discovery_filter_and_options() -> None:
         ] == "no_ble_appliances"
     dish = config_flow.MideaLanOptionsFlowHandler(entry(DISH))
     assert (await dish.async_step_init())["step_id"] == "init"
-    result = await dish.async_step_init({"allow_dishwasher_cycle": True})
-    assert result["data"] == {"allow_dishwasher_cycle": True}
-    assert (await config_flow.MideaLanOptionsFlowHandler(entry()).async_step_init())[
-        "reason"
-    ] == "ble_no_options"
+    result = await dish.async_step_init(
+        {
+            "ble_persistent": True,
+            "refresh_interval": 90,
+            "allow_dishwasher_cycle": True,
+        },
+    )
+    assert result["data"] == {
+        "ble_persistent": True,
+        "refresh_interval": 90,
+        "allow_dishwasher_cycle": True,
+    }
+    purifier_opt = config_flow.MideaLanOptionsFlowHandler(entry(PURIFIER))
+    assert (await purifier_opt.async_step_init())["step_id"] == "init"
+    unknown_ble = MockConfigEntry(
+        domain="midea_ac_lan",
+        title="Unknown BLE",
+        data={"transport": "bluetooth", "address": ADDRESS, "sn8": "UNKNOWN"},
+    )
+    assert (
+        await config_flow.MideaLanOptionsFlowHandler(unknown_ble).async_step_init()
+    )["reason"] == "ble_no_options"
 
 
 def test_legacy_migration_only_transfers_disabled_address_matched_entities() -> None:
