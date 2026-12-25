@@ -127,6 +127,13 @@ def test_cycle_start_needs_explicit_opt_in_at_wire_boundary() -> None:
         {},
         allow_cycle=True,
     )[10:15] == bytes.fromhex("0803020903")
+    assert command(
+        DISH,
+        "wash_mode",
+        "strong_wash_extra_rinse_2",
+        {},
+        allow_cycle=True,
+    )[10:15] == bytes.fromhex("0803020a03")
     assert command(DISH, "auto_throw", "on", {})[10:24] == bytes.fromhex(
         "81000000ffffffffffffff01ffff",
     )
@@ -237,6 +244,11 @@ def test_dishwasher_auto_throw_and_extra_rinse_readback() -> None:
     assert parsed["additional"] == 9
     assert parsed["low_detergent"] is True
 
+    extra_body[3] = 10
+    assert (
+        status_fields(DISH, report(extra_body))["wash_mode"]
+        == "strong_wash_extra_rinse_2"
+    )
     extra_body[3] = 0
     extra_body[37] = 0x00
     raw2 = report(extra_body)

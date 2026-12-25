@@ -333,6 +333,7 @@ CATALOG: dict[str, dict[str, Any]] = {
                 "auto_wash": "0803010003",
                 "strong_wash": "0803020003",
                 "strong_wash_extra_rinse_1": "0803020903",
+                "strong_wash_extra_rinse_2": "0803020a03",
                 "standard_wash": "080303",
                 "eco_wash": "080304",
                 "glass_wash": "080305",
