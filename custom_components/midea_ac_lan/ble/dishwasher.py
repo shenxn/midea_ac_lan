@@ -49,6 +49,7 @@ def parse_status(frame: bytes) -> Any:
     return {
         "status": b[1],
         "program": b[2],
+        "additional": b[3],
         "stage": b[9],
         "error": b[10],
         "temperature": b[11],
@@ -57,6 +58,7 @@ def parse_status(frame: bytes) -> Any:
         "door": bool(b[5] & 1),
         "low_rinse": bool(b[5] & 2),
         "low_salt": bool(b[5] & 4),
+        "low_detergent": bool(b[37] & 8),
         "water_lack": bool(b[5] & 128),
         "child_lock": bool(b[5] & 16),
         "beep": bool(b[37] & 32),

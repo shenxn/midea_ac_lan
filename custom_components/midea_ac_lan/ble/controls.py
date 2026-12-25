@@ -66,18 +66,27 @@ def status_fields(device: Any, raw: bytes) -> Any:  # ruff: ignore[complex-struc
             "operator_paused": b[1] in {2, 3} and not b[5] & 8,
             "operator_started": bool(b[5] & 8),
         }
+        if len(b) > 37:
+            result["auto_throw"] = "on" if b[37] & 4 else "off"
         if len(b) > 61:
             result["knock_sensor_door_action"] = "on" if b[61] & 32 else "off"
-        modes = {
-            int(body[4:6], 16): name
-            for name, body in group(device, True)
-            .get("wash_mode", {})
-            .get("commands", {})
-            .items()
-            if body.startswith("0803") and len(body) >= 6
-        }
+        modes_by_pair: dict[tuple[int, int], str] = {}
+        modes_by_code: dict[int, str] = {}
+        for name, body in (
+            group(device, True).get("wash_mode", {}).get("commands", {}).items()
+        ):
+            if body.startswith("0803") and len(body) >= 6:
+                code = int(body[4:6], 16)
+                additional = int(body[6:8], 16) if len(body) >= 8 else 0
+                modes_by_pair[code, additional] = name
+                if additional == 0:
+                    modes_by_code[code] = name
         result["wash_mode"] = (
-            modes.get(b[2]) if b[1] == 3 else "待机（停止）" if b[1] == 0 else None
+            modes_by_pair.get((b[2], b[3]), modes_by_code.get(b[2]))
+            if b[1] == 3
+            else "待机（停止）"
+            if b[1] == 0
+            else None
         )
         return result
     if device.kind == 0xE3:

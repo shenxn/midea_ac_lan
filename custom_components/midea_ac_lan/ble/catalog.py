@@ -142,8 +142,7 @@ CATALOG: dict[str, dict[str, Any]] = {
             "step": 1,
             "unit": "m³/min",
             "commands": {
-                str(v): f"11010213ffffffffffffff{v:02x}ffffffff"
-                for v in range(19, 31)
+                str(v): f"11010213ffffffffffffff{v:02x}ffffffff" for v in range(19, 31)
             },
         },
         "power_off_delay_timevalue": {
@@ -171,9 +170,7 @@ CATALOG: dict[str, dict[str, Any]] = {
         "lightness": {
             "platform": "number",
             "name": "照明亮度",
-            "commands": {
-                str(v): f"11010202ff{v:02x}ffff" for v in range(10, 105, 5)
-            },
+            "commands": {str(v): f"11010202ff{v:02x}ffff" for v in range(10, 105, 5)},
         },
     },
     "e1": {
@@ -191,6 +188,14 @@ CATALOG: dict[str, dict[str, Any]] = {
             "commands": {
                 "off": "81000000ffffff00ffffffffffff",
                 "on": "81000000ffffff01ffffffffffff",
+            },
+        },
+        "auto_throw": {
+            "platform": "switch",
+            "name": "自动投放",
+            "commands": {
+                "off": "81000000ffffffffffffff00ffff",
+                "on": "81000000ffffffffffffff01ffff",
             },
         },
         "knock_sensor_door_action": {
@@ -325,8 +330,9 @@ CATALOG: dict[str, dict[str, Any]] = {
             "platform": "select",
             "name": "洗涤程序",
             "commands": {
-                "auto_wash": "080301",
-                "strong_wash": "080302",
+                "auto_wash": "0803010003",
+                "strong_wash": "0803020003",
+                "strong_wash_extra_rinse_1": "0803020903",
                 "standard_wash": "080303",
                 "eco_wash": "080304",
                 "glass_wash": "080305",

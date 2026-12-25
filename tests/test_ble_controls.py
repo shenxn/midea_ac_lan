@@ -117,6 +117,22 @@ def test_cycle_start_needs_explicit_opt_in_at_wire_boundary() -> None:
     assert command(DISH, "wash_mode", "eco_wash", {}, allow_cycle=True)[
         10:13
     ] == bytes.fromhex("080304")
+    assert command(DISH, "wash_mode", "auto_wash", {}, allow_cycle=True)[
+        10:15
+    ] == bytes.fromhex("0803010003")
+    assert command(
+        DISH,
+        "wash_mode",
+        "strong_wash_extra_rinse_1",
+        {},
+        allow_cycle=True,
+    )[10:15] == bytes.fromhex("0803020903")
+    assert command(DISH, "auto_throw", "on", {})[10:24] == bytes.fromhex(
+        "81000000ffffffffffffff01ffff",
+    )
+    assert command(DISH, "auto_throw", "off", {})[10:24] == bytes.fromhex(
+        "81000000ffffffffffffff00ffff",
+    )
     assert command(DISH, "work_status", "resume", {}, allow_cycle=True)[
         10:12
     ] == bytes.fromhex("8301")
@@ -195,3 +211,36 @@ def test_readback_status_fields_and_matching() -> None:
     assert matches("work_status", "cancel", {"work_status": "cancel"})
     assert matches("left_stove_off", "press", {"left_stove_off": "off"})
     assert not matches("power", "on", {})
+
+
+def test_dishwasher_auto_throw_and_extra_rinse_readback() -> None:
+    """Verify CDG16QA83K auto_throw, low_detergent, and extra-rinse readback."""
+    from custom_components.midea_ac_lan.ble.controls import status_fields
+    from custom_components.midea_ac_lan.ble.dishwasher import parse_status
+    from custom_components.midea_ac_lan.ble.protocol import signed
+
+    def report(body: bytes | bytearray) -> bytes:
+        return b"\xaa" + signed(
+            bytes([len(body) + 10, DISH.kind, 0, 0, 0, 0, 0, 2, 3]) + body,
+        )
+
+    extra_body = bytearray(62)
+    extra_body[1] = 3
+    extra_body[2] = 2
+    extra_body[3] = 9
+    extra_body[37] = 0x0C  # auto_throw=on (0x04) + low_detergent=True (0x08)
+    raw = report(extra_body)
+    extra_values = status_fields(DISH, raw)
+    assert extra_values["wash_mode"] == "strong_wash_extra_rinse_1"
+    assert extra_values["auto_throw"] == "on"
+    parsed = parse_status(raw)
+    assert parsed["additional"] == 9
+    assert parsed["low_detergent"] is True
+
+    extra_body[3] = 0
+    extra_body[37] = 0x00
+    raw2 = report(extra_body)
+    plain_values = status_fields(DISH, raw2)
+    assert plain_values["wash_mode"] == "strong_wash"
+    assert plain_values["auto_throw"] == "off"
+    assert parse_status(raw2)["low_detergent"] is False

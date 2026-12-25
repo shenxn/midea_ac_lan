@@ -14,6 +14,7 @@ NAMES = {
     "door": "机门",
     "low_salt": "缺软水盐",
     "low_rinse": "缺亮碟剂",
+    "low_detergent": "缺洗涤液",
     "water_lack": "缺水",
     "auto_door": "自动开门设置",
     "light": "灯带",
@@ -59,6 +60,7 @@ async def async_setup_entry(_hass: Any, entry: Any, async_add_entities: Any) -> 
         if key == "door":
             sensor._attr_device_class = "door"  # ruff: ignore[private-member-access] - Set HA metadata before adding the entity.
         elif key in {
+            "low_detergent",
             "new_filter_problem",
             "cruise_antifreeze_error",
             "hotclean_tips",
